@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" 
+      content="... script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; ...">
+    <title>CSV Uploader</title>
+    <script src="https://cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    
+    <style>
+        body { font-family: sans-serif; margin: 20px; }
+        table { border-collapse: collapse; width: 100%; text-align: left; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; }
+        th { background-color: #f2f2f2; position: sticky; top: 0; }
+        #show.hidden { display: none; } 
+        .filter-input { width: 90%; margin-top: 5px; padding: 4px; box-sizing: border-box; }
+        
+        /* FIX: Moved all inline styles here to fix the red CSP Console Error */
+        .selector-box { margin: 15px 0; padding: 10px; border: 1px solid #ddd; background: #fdfdfd; border-radius: 4px; }
+        .checkbox-grid { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 15px; font-size: 14px; }
+        .checkbox-label { cursor: pointer; display: inline-flex; align-items: center; }
+        .checkbox-label input { margin-right: 5px; }
+        .pagination-container { margin: 15px 0; }
+        .pagination-container button { margin-right: 5px; }
+        .pagination-container span { margin: 0 15px; font-weight: bold; }
+    </style>    
+</head>
+<body>
+
+    <input type="file" id="csvFile" accept=".csv" onchange="uploadCSV(event)"> 
+    <p id="show" class="hidden"></p>
+    <hr>
+
+    <!-- Column Display Selection Dashboard Box -->
+    <div class="selector-box">
+        <strong>Display Columns:</strong>
+        <div id="column-checkboxes" class="checkbox-grid"></div>
+    </div>
+
+    <h2>Inventory Data (Loaded purely via JavaScript)</h2>
+    <div id="loading">Select a file above or wait for test.csv to load...</div>
+    
+    <div class="pagination-container">
+        <button onclick="changePage('prev')">◀ Previous</button>
+        <span id="page-info">Page 1</span>
+        <button onclick="changePage('next')">Next ▶</button>
+    </div>
+
+    <table>
+        <thead>
+            <tr id="table-headers"></tr>
+            <tr id="table-filters"></tr>
+        </thead>
+        <tbody id="table-body"></tbody>
+    </table>
+       
+    <script>
+        let fullDataset = [];      
+        let filteredDataset = [];  
+        let headers = [];          
+        let currentPage = 1;
+        const rowsPerPage = 50;    
+        let visibleColumnIndexes = []; 
+
+function applyColumnFilters() {
+    const inputs = document.querySelectorAll('.filter-input');
+    const filterValues = Array.from(inputs).map(input => input.value.toLowerCase().trim());
+    console.log('Applying filters with values:', filterValues);
+
+    filteredDataset = fullDataset.filter(row => {
+        return row.every((cellValue, columnIndex) => {
+            const searchTerm = filterValues[columnIndex];
+            if (!searchTerm) return true; 
+            
+            return String(cellValue || '').toLowerCase().includes(searchTerm);
+        });
+    });
+
+    currentPage = 1; 
+    renderTablePage(currentPage);
+}
+
+function changePage(direction) {
+    const maxPage = Math.ceil(filteredDataset.length / rowsPerPage);
+    if (direction === 'next' && currentPage < maxPage) {
+        currentPage++;
+    } else if (direction === 'prev' && currentPage > 1) {
+        currentPage--;
+    }
+    renderTablePage(currentPage);
+}
+
+// FIX: Corrected variable initialization order here
+function setupTableStructure(parsedData) {
+    if (!parsedData || parsedData.length === 0) return;
+
+    // 1. EXTRACT DATA FIRST
+    headers = parsedData[0];
+    fullDataset = parsedData.slice(1);
+    filteredDataset = [...fullDataset]; 
+
+    // 2. SET INITIAL VISIBILITY STATE
+    visibleColumnIndexes = headers.map((_, idx) => idx);
+
+    // 3. GENERATE INTERFACE ELEMENTS
+    generateColumnCheckboxes(); 
+    renderHeadersAndFilters();  
+
+    currentPage = 1; 
+    renderTablePage(currentPage);
+}
+
+function generateColumnCheckboxes() {
+    const container = document.getElementById('column-checkboxes');
+    container.innerHTML = ''; 
+    
+    headers.forEach((headerText, index) => {
+        const label = document.createElement('label');
+        label.className = 'checkbox-label';
+        
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = false; 
+        checkbox.value = index;
+        
+        checkbox.addEventListener('change', () => {
+            updateColumnVisibility();
+        });
+        
+        label.appendChild(checkbox);
+        label.appendChild(document.createTextNode(headerText || `Column ${index + 1}`));
+        container.appendChild(label);
+    });
+}
+
+function updateColumnVisibility() {
+    const checkboxes = document.querySelectorAll('#column-checkboxes input[type="checkbox"]');
+    visibleColumnIndexes = [];
+    
+    checkboxes.forEach(box => {
+        if (box.checked) {
+            visibleColumnIndexes.push(parseInt(box.value, 10));
+        }
+    });
+    
+    renderHeadersAndFilters();
+    renderTablePage(currentPage);
+}
+
+function renderHeadersAndFilters() {
+    const headerRow = document.getElementById('table-headers');
+    headerRow.innerHTML = headers
+        .map((h, index) => visibleColumnIndexes.includes(index) ? `<th>${h}</th>` : '')
+        .join('');
+
+    const filterRow = document.getElementById('table-filters');
+    filterRow.innerHTML = headers.map((_, index) => {
+        if (!visibleColumnIndexes.includes(index)) return '';
+        return `
+            <th>
+                <input type="text" class="filter-input" placeholder="Search..." oninput="applyColumnFilters()">
+            </th>
+        `;
+    }).join('');
+}
+
+function renderTablePage(page) {
+    const totalRows = filteredDataset.length;
+    const maxPage = Math.max(1, Math.ceil(totalRows / rowsPerPage));
+    
+    if (page > maxPage) page = maxPage;
+    currentPage = page;
+
+    const startIndex = (page - 1) * rowsPerPage;
+    const endIndex = startIndex + rowsPerPage;
+    const pageRows = filteredDataset.slice(startIndex, endIndex);
+
+    const tableBody = document.getElementById('table-body');
+    
+    if (totalRows === 0) {
+        tableBody.innerHTML = `<tr><td colspan="${visibleColumnIndexes.length || 1}" style="text-align:center; padding:20px; color:#999;">No matching records found.</td></tr>`;
+        document.getElementById('page-info').textContent = `Page 1 of 1 (0 matched)`;
+        return;
+    }
+
+    const rowsHtml = pageRows.map(row => {
+        const cellsHtml = row.map((cell, index) => {
+            if (!visibleColumnIndexes.includes(index)) return '';
+            return `<td>${cell === null || cell === undefined ? '' : cell}</td>`;
+        }).join('');
+        return `<tr>${cellsHtml}</tr>`;
+    }).join('');
+
+    tableBody.innerHTML = rowsHtml;
+    
+    document.getElementById('page-info').textContent = `Page ${page} of ${maxPage} (${totalRows.toLocaleString()} matched)`;
+    document.getElementById('loading').style.display = 'none';
+}
+
+function uploadCSV(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    document.getElementById('loading').style.display = 'block';
+    document.getElementById('loading').textContent = 'Parsing massive file...';
+
+    Papa.parse(file, {
+        worker: true,       
+        skipEmptyLines: true,
+        complete: function(results) {
+            setupTableStructure(results.data); 
+        }
+    });
+}
+
+// Dynamic server variable pipeline fallback
+const targetFileName = document.getElementById('show').textContent.trim();
+if (targetFileName) {
+    fetch(targetFileName)
+        .then(response => {
+            if (!response.ok) throw new Error('Network response was not ok');
+            return response.text();
+        })
+        .then(csvText => {
+            const parsedData = Papa.parse(csvText, { skipEmptyLines: true }).data;
+            setupTableStructure(parsedData);            
+        })
+        .catch(error => {
+            console.error('Error fetching the CSV file:', error);
+            document.getElementById('loading').textContent = 'Failed to load the CSV file.';
+        });
+}
+</script> 
+</body>
+</html>
